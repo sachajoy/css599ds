@@ -4,4 +4,45 @@ package raftpb;
 
 service RaftService {
   // TODO: implement AppendEntries and RequestVote
+  // Handler for AppendEntries RPC
+  rpc AppendEntries(AppendEntriesRequest) returns (AppendEntriesReply);
+  
+  // Handler for RequestVote RPC
+  rpc RequestVote(RequestVoteRequest) returns (RequestVoteReply);
+}
+
+// Data structure representing a log entry
+message Entry {
+  int32 term = 1; // Term when the entry was received by the leader
+  string command = 2; // Command for the state machine
+}
+
+// Request message for AppendEntries RPC
+message AppendEntriesRequest {
+  int32 term = 1; // Leader’s term
+  int32 leaderId = 2; // So follower can redirect clients
+  int32 prevLogIndex = 3; // Index of log entry immediately preceding new ones
+  int32 prevLogTerm = 4; // Term of prevLogIndex entry
+  repeated Entry entries = 5; // Log entries to store (empty for heartbeat)
+  int32 leaderCommit = 6; // Leader’s commitIndex
+}
+
+// Response message for AppendEntries RPC
+message AppendEntriesReply {
+  int32 term = 1; // CurrentTerm, for leader to update itself
+  bool success = 2; // True if follower contained entry matching prevLogIndex and prevLogTerm
+}
+
+// Request message for RequestVote RPC
+message RequestVoteRequest {
+  int32 term = 1; // Candidate’s term
+  int32 candidateId = 2; // Candidate requesting vote
+  int32 lastLogIndex = 3; // Index of candidate’s last log entry
+  int32 lastLogTerm = 4; // Term of candidate’s last log entry
+}
+
+// Response message for RequestVote RPC
+message RequestVoteReply {
+  int32 term = 1; // CurrentTerm, for candidate to update itself
+  bool voteGranted = 2; // True if candidate received vote
 }
