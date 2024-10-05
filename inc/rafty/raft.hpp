@@ -14,6 +14,7 @@
 #include "common/utils/net_intercepter.hpp"
 
 #include "toolings/msg_queue.hpp"
+#include "rafty/impl/raft_handler.hpp"
 
 #include "raft.grpc.pb.h" // it will pick up correct header
                           // when you generate the grpc proto files
@@ -29,6 +30,7 @@ enum class States {
   Candidate,
   Leader
 };
+
 
 class Raft {
 public:
@@ -83,6 +85,7 @@ private:
 
   std::unordered_map<uint64_t, RaftServiceStub> peers_;
   std::unique_ptr<Server> server_;
+  std::shared_ptr<RaftServiceHandler> raft_service_;
 
   // logger is available for you to logging information.
   std::unique_ptr<rafty::utils::logger> logger;
@@ -96,6 +99,8 @@ private:
   std::atomic<bool> is_leader = false;
   std::atomic<bool> received_heartbeat;
   std::chrono::steady_clock::time_point last_heartbeat_time = std::chrono::steady_clock::now();
+  std::chrono::milliseconds election_timeout;
+  std::chrono::milliseconds get_randomized_election_timeout();
 
 public:
   uint64_t get_current_term() const {
@@ -155,6 +160,16 @@ public:
   uint64_t get_id() const {
     return id;
   }
+
+  uint64_t get_last_log_index() const {
+        // TODO: implement actual log index retrieval
+        return 0; // Placeholder value
+    }
+
+    uint64_t get_last_log_term() const {
+        // TODO: implement actual log term retrieval
+        return 0; // Placeholder value
+    }
 
   rafty::utils::logger* get_logger() const {
     return logger.get();

@@ -20,8 +20,10 @@ inline void Raft::start_server() {
   // and register the service.
   // builder.RegisterService(nullptr); /* (replace nullptr) */
 
-  auto raft_service = std::make_unique<RaftServiceHandler>(*this);
-  builder.RegisterService(raft_service.get());
+  // auto raft_service = std::make_unique<RaftServiceHandler>(*this);
+  // builder.RegisterService(raft_service.get());
+  raft_service_ = std::make_shared<RaftServiceHandler>(*this);
+  builder.RegisterService(raft_service_.get());
 
   std::unique_ptr<Server> server(builder.BuildAndStart());
   logger->info("Raft server {} listening on {}", id, listening_addr);
