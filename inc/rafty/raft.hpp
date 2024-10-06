@@ -101,6 +101,7 @@ private:
   std::chrono::steady_clock::time_point last_heartbeat_time = std::chrono::steady_clock::now();
   std::chrono::milliseconds election_timeout;
   std::chrono::milliseconds get_randomized_election_timeout();
+  std::thread heartbeat_thread;
 
 public:
   uint64_t get_current_term() const {
