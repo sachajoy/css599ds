@@ -147,7 +147,7 @@ void command_loop(rafty::Raft &raft) {
 
 void prepare_logging(uint64_t id) {
   int verbosity = absl::GetFlag(FLAGS_verbosity);
-  auto logger_name = std::format("rafty_node_{}", static_cast<uint64_t>(id));
+  auto logger_name = fmt::format("rafty_node_{}", static_cast<uint64_t>(id));
   if (verbosity < 2) {
     DisableConsoleLogging(*spdlog::get(logger_name), false);
   }

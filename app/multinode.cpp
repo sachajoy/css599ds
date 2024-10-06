@@ -45,7 +45,7 @@ static void DisableConsoleLogging(spdlog::logger &logger,
 
 void prepare_logging(uint64_t id) {
   int verbosity = absl::GetFlag(FLAGS_verbosity);
-  auto logger_name = std::format("rafty_node_{}", static_cast<uint64_t>(id));
+  auto logger_name = fmt::format("rafty_node_{}", static_cast<uint64_t>(id));
   if (verbosity < 2) {
     DisableConsoleLogging(*spdlog::get(logger_name), false);
   }
@@ -221,7 +221,7 @@ int main(int argc, char **argv) {
     for (const auto &peer : insts) {
       if (peer.id == inst.id)
         continue;
-      peer_addr += std::format("{}+{},", peer.id, peer.external_addr);
+      peer_addr += fmt::format("{}+{},", peer.id, peer.external_addr);
     }
     auto peer_addr_ = absl::StripSuffix(peer_addr, ",");
     args.emplace_back(peer_addr_);
