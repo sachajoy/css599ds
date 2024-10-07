@@ -87,7 +87,7 @@ private:
   std::atomic<uint64_t> current_term{0};
   std::atomic<uint64_t> voted_for{0};
   std::atomic<int> votes_received{0};
-  int heartbeat_interval_ms = 50;
+  int heartbeat_interval_ms = 20;
   std::atomic<bool> is_leader{false};
   std::atomic<bool> received_heartbeat{false};
   std::chrono::steady_clock::time_point last_heartbeat_time;

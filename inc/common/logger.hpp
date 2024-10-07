@@ -24,7 +24,7 @@ public:
   logger &operator=(const logger &) = delete;
 
   inline static std::unique_ptr<logger> get_logger(uint64_t id) {
-    std::string name = fmt::format("rafty_node_{}", id);
+    std::string name = std::format("rafty_node_{}", id);
     return std::make_unique<logger>(name);
   }
 
@@ -110,7 +110,7 @@ inline logger::logger(const std::string &name) {
       auto stdout_sink =
           std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
       auto file_sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(
-          fmt::format("logs/{}.log", name), true);
+          std::format("logs/{}.log", name), true);
       std::vector<spdlog::sink_ptr> sinks{stdout_sink, file_sink};
       auto logger = std::make_shared<spdlog::async_logger>(
           name, sinks.begin(), sinks.end(), spdlog::thread_pool(),

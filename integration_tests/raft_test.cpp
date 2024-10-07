@@ -23,7 +23,7 @@ ABSL_FLAG(int, verbosity, 0,
           "+ console sink)");
 
 static constexpr std::chrono::milliseconds TIMEOUT(1000);
-static constexpr const char* tester_logger_name = "tester";
+static constexpr std::string tester_logger_name = "tester";
 
 static void DisableConsoleLogging(spdlog::logger &logger,
                                   bool disable_file_sink = false) {
@@ -94,7 +94,7 @@ TEST_F(RaftTest, InitialElectionA) {
   cfg.check_one_leader();
   logger->info("waiting for initial election to finish");
 
-  std::this_thread::sleep_for(std::chrono::milliseconds(350));
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
   auto term1 = cfg.check_terms();
 
   ASSERT_TRUE(term1.has_value()) << "Failed to get terms after first election";

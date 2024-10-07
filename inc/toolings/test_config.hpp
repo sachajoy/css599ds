@@ -63,14 +63,14 @@ static void DisableLogging(spdlog::logger &logger,
 [[maybe_unused]] static void DisableLogging(std::set<std::string> ids,
                                             bool disable_file_sink = false) {
   for (const auto &id : ids) {
-    auto name = fmt::format("rafty_node_{}", id);
+    auto name = std::format("rafty_node_{}", id);
     auto logger = spdlog::get(name);
     DisableLogging(*logger, disable_file_sink);
   }
 }
 
 static void DisableLogging(uint64_t id, bool disable_file_sink = false) {
-  auto name = fmt::format("rafty_node_{}", id);
+  auto name = std::format("rafty_node_{}", id);
   auto logger = spdlog::get(name);
   DisableLogging(*logger, disable_file_sink);
 }
@@ -120,7 +120,7 @@ public:
     if (!this->logger) {
       // Create the logger if it doesn't exist
       this->logger = spdlog::basic_logger_mt(
-          logger_name, fmt::format("logs/{}.log", logger_name), true);
+          logger_name, std::format("logs/{}.log", logger_name), true);
     }
 
     this->t0 = std::chrono::system_clock::now();
@@ -205,7 +205,7 @@ public:
         // this->logger->info(
         //     "{}: log {}; server {}", i, m.index, v, log[m.index]
         // );
-        err_msg = fmt::format("commit index={} server={} {} != server={} {}",
+        err_msg = std::format("commit index={} server={} {} != server={} {}",
                               m.index, i, m.data, id, log[m.index]);
       }
     }
@@ -232,7 +232,7 @@ public:
         auto [err_msg, preok] = this->check_logs(i, apply_result);
         this->mtx.unlock();
         if (apply_result.index > 1 && !preok) {
-          err_msg = fmt::format("server {} apply out of order {}", i,
+          err_msg = std::format("server {} apply out of order {}", i,
                                 apply_result.index);
         }
         if (!err_msg.empty()) {

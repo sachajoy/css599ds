@@ -32,7 +32,7 @@ Raft::~Raft() {
 std::chrono::milliseconds Raft::get_randomized_election_timeout() {
   static std::random_device rd;
   static std::mt19937 gen(rd());
-  std::uniform_int_distribution<int> dis(150, 300); // Election timeout between 150-300 ms
+  std::uniform_int_distribution<int> dis(150, 300); 
   return std::chrono::milliseconds(dis(gen));
 }
 
