@@ -18,7 +18,8 @@ foreach(test_source ${TEST_SOURCES})
 
     # Link the test executable with the librafty and the generated protobuf library
     target_link_libraries(${test_name} PRIVATE 
-        rafty raft_grpc_proto
+        rafty raft_grpc_proto tester_grpc_proto
+        spdlog::spdlog $<$<BOOL:${MINGW}>:ws2_32>
         absl::check
         absl::flags
         absl::flags_parse

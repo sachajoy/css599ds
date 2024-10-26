@@ -9,7 +9,7 @@ foreach(test_source ${TEST_SOURCES})
     add_executable(${test_name} ${test_source} ${absl_INCLUDE_DIRS} ${Protobuf_INCLUDE_DIRS} )
 
     target_link_libraries(${test_name} PRIVATE 
-        rafty raft_grpc_proto 
+        rafty raft_grpc_proto tester_grpc_proto
         gtest gtest_main
         absl::flags
         absl::flags_parse

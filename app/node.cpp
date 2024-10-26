@@ -1,19 +1,24 @@
+#include <cstdint>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "absl/flags/flag.h"
-#include "absl/flags/marshalling.h"
 #include "absl/flags/parse.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
-#include "common/config.hpp"
-#include "common/utils/net_intercepter.hpp"
-#include "rafty/raft.hpp"
+
 #include "spdlog/sinks/basic_file_sink.h"
 #include "spdlog/sinks/stdout_sinks.h"
 #include "spdlog/spdlog.h"
+
+#include "common/config.hpp"
+#include "common/utils/net_intercepter.hpp"
 #include "toolings/msg_queue.hpp"
+
+#include "toolings/raft_wrapper.hpp"
+
+// #include "rafty/raft.hpp"
 
 static void DisableConsoleLogging(spdlog::logger &logger,
                                   bool disable_file_sink = false) {
@@ -87,16 +92,21 @@ ABSL_FLAG(int, verbosity, 1,
           "(all message, file sink + console sink)");
 ABSL_FLAG(int, fail_type, 0, "Failure Type: 0 (disonnection), 1 (partition)");
 
+// used for multiprocess tester
+ABSL_FLAG(bool, enable_ctrl, false, "Enable a test controller");
+ABSL_FLAG(std::string, ctrl_addr, "localhost:55000", "Address for the test controller");
+ABSL_FLAG(uint64_t, node_tester_port, 55001, "Port for the node tester that will listen to.");
+
 void command_loop(rafty::Raft &raft) {
   std::string command;
-  std::cout
-      << "Enter commands: "
-         "\n\tr \tconnect peers + run the raft instance, "
-         "\n\tdis <id1{, id2}> \tdisconnect the node (specified by id) from the "
-         "cluster, "
-         "\n\tconn <id{, id2}> \tconnect the node (specified by id) to the cluster, "
-         "\n\tk \tkill the raft instance"
-      << std::endl;
+  std::cout << "Enter commands: "
+               "\n\tr \tconnect peers + run the raft instance, "
+               "\n\tdis <id1{, id2}> \tdisconnect the node (specified by id) "
+               "from the cluster, "
+               "\n\tconn <id1{, id2}> \tconnect the node (specified by id) to "
+               "the cluster, "
+               "\n\tk \tkill the raft instance"
+            << std::endl;
 
   while (true) {
     std::cout << "> ";
@@ -154,6 +164,7 @@ void prepare_logging(uint64_t id) {
   if (verbosity < 1) {
     DisableConsoleLogging(*spdlog::get(logger_name), true);
   }
+  spdlog::flush_every(std::chrono::seconds(3));
 }
 
 void prepare_interceptor(const std::set<std::string> &world) {
@@ -197,15 +208,33 @@ int main(int argc, char **argv) {
     world.insert(std::to_string(peer_id));
   }
 
+  auto enable_tester = absl::GetFlag(FLAGS_enable_ctrl);
   toolings::MessageQueue<rafty::ApplyResult> ready;
-  rafty::Raft raft(config, ready);
+
+  toolings::RaftWrapper raft = [&]() {
+    if (enable_tester) {
+      auto ctrl_addr = absl::GetFlag(FLAGS_ctrl_addr);
+      auto node_tester_port = absl::GetFlag(FLAGS_node_tester_port);
+      return toolings::RaftWrapper(ctrl_addr, node_tester_port, config, ready);
+    }
+    return toolings::RaftWrapper(config, ready);
+  }();
+
+  // rafty::Raft raft(config, ready);
+  // toolings::RaftTestWrapper raft(config, ready);
 
   prepare_interceptor(world);
   prepare_logging(id);
 
   raft.start_server();
 
-  command_loop(raft);
+  if (enable_tester) {
+    // control via grpc tester controller
+    raft.start_svr_loop();
+  } else {
+    // cli command loop
+    command_loop(raft);
+  }
 
   std::cout << "wait 2 seconds for cleanup." << std::endl;
   std::this_thread::sleep_for(std::chrono::seconds(2)); // wait for clean up

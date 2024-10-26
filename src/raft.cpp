@@ -71,6 +71,12 @@ State Raft::get_state() const {
   return state;
 }
 
+ProposalResult Raft::propose(const std::string &data) {
+  // TODO: finish it
+  // lab 2
+}
+
+
 void Raft::send_heartbeats() {
   // Send AppendEntries RPCs to all followers
   for (const auto &peer : peers_) {
