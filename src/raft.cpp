@@ -476,8 +476,8 @@ grpc::Status RaftServiceHandler::AppendEntries(
 
         if (raft.commit_index.load() > old_commit)
         {
-            raft.logger->info("Node {}:{} applying the udpates", raft.id, raft.to)
-            raft.apply_committed_entries();
+            raft.logger->info("Node {}:{} applying the udpates", raft.id, raft._get_state());
+                raft.apply_committed_entries();
         }
     }
 

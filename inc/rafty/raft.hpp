@@ -120,6 +120,10 @@ namespace rafty
                          voted_for.load(), log.size(), commit_index.load(), last_applied.load());
         }
 
+        std::string _get_state () {
+            return current_state.load() == States::Leader ? "Leader" : (current_state.load() == States::Candidate ? "Candidate" : "Follower");
+        }
+
     public:
     friend class RaftServiceHandler;
         uint64_t get_current_term() const
