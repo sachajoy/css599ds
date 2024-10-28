@@ -2,521 +2,518 @@
 #include <memory>
 
 #include "common/utils/rand_gen.hpp"
-#include "rafty/raft.hpp"
 #include "rafty/impl/raft_handler.hpp"
+#include "rafty/raft.hpp"
 
 using rafty::State;
 
-namespace rafty {
-
-Raft::Raft(const Config &config, MessageQueue<ApplyResult> &ready)
-    : id(config.id),
-      listening_addr(config.addr),
-      peer_addrs(config.peer_addrs),
-      dead(false),
-      ready_queue(ready),
-      logger(utils::logger::get_logger(id)),
-      election_timeout(get_randomized_election_timeout()) {
-  // Initialize last heartbeat time
-  last_heartbeat_time = std::chrono::steady_clock::now();
-}
-
-Raft::~Raft() {
-  this->kill();
-  this->stop_server();
-  if (raft_thread.joinable()) {
-    raft_thread.join();
-  }
-}
-
-std::chrono::milliseconds Raft::get_randomized_election_timeout() {
-  static std::random_device rd;
-  static std::mt19937 gen(rd());
-  std::uniform_int_distribution<int> dis(100, 350); 
-  return std::chrono::milliseconds(dis(gen));
-}
-
-void Raft::run() {
-  start_server();
-  connect_peers();
-
-  // Start single background thread for Raft logic
-  raft_thread = std::thread([this]() {
-    while (!this->is_dead()) {
-      auto now = std::chrono::steady_clock::now();
-
-      // Election timeout check
-      if (current_state.load() != States::Leader &&
-          now - last_heartbeat_time >= election_timeout) {
-        become_candidate();
-      }
-
-      // Send heartbeats if leader
-      if (current_state.load() == States::Leader &&
-          now - last_heartbeat_time >= std::chrono::milliseconds(heartbeat_interval_ms)) {
-        send_heartbeats();
-        last_heartbeat_time = now;
-      }
-
-      // Sleep for a short duration to prevent busy waiting
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-  });
-}
-
-State Raft::get_state() const {
-  State state;
-  state.term = current_term.load();
-  state.is_leader = (current_state.load() == States::Leader);
-  return state;
-}
-
-void Raft::send_heartbeats() {
-  // Send AppendEntries RPCs to all followers
-  for (const auto &peer : peers_) {
-    auto context = this->create_context(peer.first);
-    int64_t prev_index = next_index[peer.first] > 0 ? next_index[peer.first] - 1 : -1;
-    raftpb::AppendEntriesRequest request;
-    request.set_term(current_term.load());
-    request.set_leaderid(this->id);
-    request.set_prevlogindex(prev_index);
-    if (prev_index < log.size())
-    {
-        request.set_prevlogterm(log[prev_index].term());
-        
-    }
-    request.set_leadercommit(commit_index.load());
-
-    // Send RPC asynchronously
-    
-      raftpb::AppendEntriesReply reply;
-
-      grpc::Status status = this->peers_[peer.first]->AppendEntries(&*context, request, &reply);
-
-      if (status.ok()) {
-        if (reply.term() > current_term.load()) {
-          // Our term is outdated
-          current_term.store(reply.term());
-          current_state.store(States::Follower);
-          voted_for.store(0);
-          is_leader.store(false);
-        }
-      } else {
-        // Handle RPC failure if necessary
-      }
-
-  }
-}
-
-void Raft::become_candidate() {
-  // Increment term and vote for self
-  current_term.fetch_add(1);
-  voted_for.store(this->id);
-  votes_received.store(1); // Vote for self
-  current_state.store(States::Candidate);
-  last_heartbeat_time = std::chrono::steady_clock::now();
-  election_timeout = get_randomized_election_timeout();
-
-  // Send RequestVote RPCs to all other servers
-  for (const auto &peer : peers_) {
-    auto context = this->create_context(peer.first);
-    raftpb::RequestVoteRequest request;
-    request.set_term(current_term.load());
-    request.set_candidateid(this->id);
-    request.set_lastlogindex(0); // For lab 1, logs are not implemented
-    request.set_lastlogterm(0);
-
-    // Send RPC asynchronously
-    
-      raftpb::RequestVoteReply reply;
-      
-      grpc::Status status = this->peers_[peer.first]->RequestVote(&*context, request, &reply);
-
-      if (status.ok()) {
-        if (reply.term() > current_term.load()) {
-          // Our term is outdated
-          current_term.store(reply.term());
-          current_state.store(States::Follower);
-          voted_for.store(0);
-          is_leader.store(false);
-          return;
-        }
-
-        if (current_state.load() != States::Candidate || current_term.load() != request.term()) {
-          // No longer candidate or term has changed
-          return;
-        }
-
-        if (reply.votegranted()) {
-          int votes = votes_received.fetch_add(1) + 1;
-          if (votes > peers_.size() / 2) {
-            become_leader();
-          }
-        }
-      } else {
-        // Handle RPC failure if necessary
-      }
-
-  }
-}
-
-void Raft::become_leader() {
-  current_state.store(States::Leader);
-  is_leader.store(true);
-  voted_for.store(0);
-  last_heartbeat_time = std::chrono::steady_clock::now();
-  logger->info("Node {} became leader for term {}", id, current_term.load());
-  // Start sending heartbeats immediately
-  send_heartbeats();
-}
-
-RaftServiceHandler::RaftServiceHandler(rafty::Raft &raft_instance) : raft(raft_instance) {}
-
-ProposalResult Raft::propose(const std::string &data)
+namespace rafty
 {
-    std::lock_guard<std::mutex> lock(mtx);
-    ProposalResult result;
-    result.term = current_term.load();
-    result.is_leader = (current_state.load() == States::Leader);
 
-    if (!result.is_leader)
+    Raft::Raft(const Config &config, MessageQueue<ApplyResult> &ready)
+        : id(config.id),
+          listening_addr(config.addr),
+          peer_addrs(config.peer_addrs),
+          dead(false),
+          ready_queue(ready),
+          logger(utils::logger::get_logger(id)),
+          election_timeout(get_randomized_election_timeout())
     {
-        logger->warn("Node {} rejecting proposal: not leader (term {})",
-                     id, current_term.load());
+        // Initialize indices starting from 0 (dummy entry at index 0)
+        commit_index.store(0);
+        last_applied.store(0);
+        current_leader_id.store(0);
+
+        // Initialize the log with a dummy entry at index 0
+        raftpb::Entry dummy_entry;
+        dummy_entry.set_term(0);
+        log.push_back(dummy_entry);
+
+        last_heartbeat_time = std::chrono::steady_clock::now();
+    }
+
+    Raft::~Raft()
+    {
+        this->kill();
+        this->stop_server();
+        if (raft_thread.joinable())
+        {
+            raft_thread.join();
+        }
+    }
+
+    std::chrono::milliseconds Raft::get_randomized_election_timeout()
+    {
+        static std::random_device rd;
+        static std::mt19937 gen(rd());
+        std::uniform_int_distribution<int> dis(150, 300); // Adjusted timeout range
+        return std::chrono::milliseconds(dis(gen));
+    }
+
+    void Raft::run()
+    {
+        start_server();
+        connect_peers();
+
+        raft_thread = std::thread([this]()
+                                  {
+            while (!this->is_dead()) {
+                auto now = std::chrono::steady_clock::now();
+
+                if (current_state.load() != States::Leader &&
+                    now - last_heartbeat_time >= election_timeout) {
+                    become_candidate();
+                }
+
+                if (current_state.load() == States::Leader &&
+                    now - last_heartbeat_time >= std::chrono::milliseconds(heartbeat_interval_ms)) {
+                    send_heartbeats();
+                    last_heartbeat_time = now;
+                }
+
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            } });
+    }
+
+    State Raft::get_state() const
+    {
+        State state;
+        state.term = current_term.load();
+        state.is_leader = (current_state.load() == States::Leader);
+        return state;
+    }
+
+    ProposalResult Raft::propose(const std::string &data)
+    {
+        ProposalResult result;
+        result.term = current_term.load();
+        result.is_leader = (current_state.load() == States::Leader);
+
+        if (!result.is_leader)
+        {
+            logger->info("Node {} rejecting proposal: not leader (term {})",
+                         id, current_term.load());
+            return result;
+        }
+
+        raftpb::Entry entry;
+        entry.set_term(current_term.load());
+        entry.set_command(data);
+
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+
+            // Append the new entry to the log
+            log.push_back(entry);
+            result.index = log.size() - 1; // Indexing starts from 1
+
+            logger->info("Leader {} adding entry at index {}", id, result.index);
+            match_index[id] = result.index;
+        }
+
+        replicate_logs();
         return result;
     }
 
-    // Create new log entry
-    raftpb::Entry entry;
-    entry.set_term(current_term.load());
-    entry.set_command(data);
-
-    result.index = log.size();
-    log.push_back(entry);
-
-    logger->info("Leader {} appending new entry at index {}, term {}, data: '{}'",
-                 id, result.index, entry.term(), data);
-
-    // Update leader state
-    match_index[id] = result.index;
-
-    logger->info("Starting replication for index {} to {} peers",
-                 result.index, peers_.size() - 1);
-    replicate_logs();
-
-    log_cluster_state("After propose");
-    return result;
-}
-
-void Raft::replicate_logs()
-{
-    if (current_state.load() != States::Leader)
+    void Raft::become_candidate()
     {
-        logger->warn("Node {} cannot replicate: not leader", id);
-        return;
-    }
-
-    logger->info("=== Starting Log Replication ===");
-    log_cluster_state("Before replication");
-
-    std::map<uint64_t, bool> replication_status;
-    for (const auto &peer : peers_)
-    {
-        if (peer.first == id)
-            continue;
-
-        logger->info("Attempting replication to peer {}", peer.first);
-        replication_status[peer.first] = replicate_to_peer(peer.first);
-    }
-
-    // Log replication results
-    std::string results = "Replication results: ";
-    for (const auto &[peer_id, success] : replication_status)
-    {
-        results += fmt::format("Node {}:{}, ", peer_id, success ? "Success" : "Failed");
-    }
-    logger->info(results);
-
-    log_cluster_state("After replication");
-}
-
-bool Raft::replicate_to_peer(uint64_t peer_id)
-{
-    int64_t prev_index = next_index[peer_id] > 0 ? next_index[peer_id] - 1 : -1;
-
-    logger->info("Preparing replication to {}: nextIndex={}, prevIndex={}",
-                  peer_id, next_index[peer_id], prev_index);
-
-    raftpb::AppendEntriesRequest request;
-    request.set_term(current_term.load());
-    request.set_leaderid(id);
-    request.set_prevlogindex(prev_index);
-
-    if (prev_index < log.size())
-    {
-        request.set_prevlogterm(log[prev_index].term());
-        logger->info("Setting prevLogTerm={} for index {}",
-                      log[prev_index].term(), prev_index);
-    }
-
-    // Add new entries
-    int entries_added = 0;
-    for (size_t i = next_index[peer_id]; i < log.size(); i++)
-    {
-        *request.add_entries() = log[i];
-        entries_added++;
-        logger->info("Adding entry {} to request: term={}, data='{}'",
-                      i, log[i].term(), log[i].command());
-    }
-
-    request.set_leadercommit(commit_index.load());
-
-    logger->info("Sending AppendEntries to {}: entries={}, prevIndex={}, commit={}",
-                 peer_id, entries_added, prev_index, commit_index.load());
-
-    // Send RPC
-    auto context = create_context(peer_id);
-    raftpb::AppendEntriesReply reply;
-
-    grpc::Status status = peers_[peer_id]->AppendEntries(&*context, request, &reply);
-
-    if (!status.ok())
-    {
-        logger->error("AppendEntries RPC to {} failed: {}",
-                      peer_id, status.error_message());
-        return false;
-    }
-
-    if (reply.term() > current_term.load())
-    {
-        logger->warn("Node {} stepping down: discovered term {} > {}",
-                     id, reply.term(), current_term.load());
-        current_term.store(reply.term());
-        current_state.store(States::Follower);
-        voted_for.store(0);
-        is_leader.store(false);
-        return false;
-    }
-
-    if (reply.success())
-    {
-        if (entries_added > 0)
         {
-            match_index[peer_id] = prev_index + entries_added;
-            next_index[peer_id] = match_index[peer_id] + 1;
-            logger->info("Successfully replicated {} entries to {} (matchIndex={}, nextIndex={})",
-                         entries_added, peer_id, match_index[peer_id], next_index[peer_id]);
-            update_commit_index();
-        }
-        return true;
-    }
-    else
-    {
-        if (next_index[peer_id] > 0)
-        {
-            next_index[peer_id]--;
-            logger->warn("AppendEntries rejected by {}, decreasing nextIndex to {}",
-                         peer_id, next_index[peer_id]);
-        }
-        return false;
-    }
-}
+            std::lock_guard<std::mutex> lock(mtx);
 
-void Raft::update_commit_index()
-{
-    for (uint64_t n = commit_index.load() + 1; n < log.size(); n++)
-    {
-        if (log[n].term() != current_term.load())
-        {
-            logger->info("Skipping commit for index {}: term mismatch {} != {}",
-                          n, log[n].term(), current_term.load());
-            continue;
+            // Don't start election if we recently heard from a leader
+            auto now = std::chrono::steady_clock::now();
+            if (now - last_heartbeat_time < election_timeout)
+            {
+                return;
+            }
+
+            current_term.fetch_add(1);
+            current_state.store(States::Candidate);
+            voted_for.store(id);
+            votes_received.store(1);
+            current_leader_id.store(0);
         }
 
-        int replicas = 1; // Count self
-        logger->info("Checking commit for index {}", n);
+        uint64_t my_term = current_term.load();
+        logger->info("Node {} starting election for term {}", id, my_term);
+
+        // Request votes from all peers
+        for (const auto &peer : peers_)
+        {
+            if (peer.first == id)
+                continue;
+
+            auto context = create_context(peer.first);
+            raftpb::RequestVoteRequest request;
+            request.set_term(my_term);
+            request.set_candidateid(id);
+            request.set_lastlogindex(log.size() - 1);   // Updated indexing
+            request.set_lastlogterm(log.back().term()); // Updated indexing
+
+            raftpb::RequestVoteReply reply;
+            auto status = peers_[peer.first]->RequestVote(&*context, request, &reply);
+
+            if (!status.ok())
+            {
+                logger->info("Failed to get vote from {}", peer.first);
+                continue;
+            }
+
+            if (reply.term() > my_term)
+            {
+                std::lock_guard<std::mutex> lock(mtx);
+                logger->info("Node {} stepping down - higher term {} from {}",
+                             id, reply.term(), peer.first);
+                current_term.store(reply.term());
+                current_state.store(States::Follower);
+                voted_for.store(0);
+                is_leader.store(false);
+                current_leader_id.store(0);
+                return;
+            }
+
+            if (current_state.load() != States::Candidate ||
+                current_term.load() != my_term)
+            {
+                return; // State changed while waiting for reply
+            }
+
+            if (reply.votegranted())
+            {
+                int votes = votes_received.fetch_add(1) + 1;
+                logger->info("Node {} got vote from {} ({} votes)",
+                             id, peer.first, votes);
+                if (votes > peers_.size() / 2)
+                {
+                    become_leader();
+                    return;
+                }
+            }
+        }
+    }
+
+    void Raft::become_leader()
+    {
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            if (current_state.load() != States::Candidate)
+            {
+                return; // Only candidates can become leaders
+            }
+
+            current_state.store(States::Leader);
+            is_leader.store(true);
+            // Do not reset voted_for here
+            current_leader_id.store(id);
+
+            // Initialize nextIndex and matchIndex
+            uint64_t last_log_index = log.size() - 1; // Updated indexing
+            for (const auto &peer : peers_)
+            {
+                next_index[peer.first] = last_log_index + 1;
+                match_index[peer.first] = 0;
+            }
+            next_index[id] = last_log_index + 1;
+            match_index[id] = last_log_index;
+        }
+
+        logger->info("Node {} became leader for term {}", id, current_term.load());
+        send_heartbeats(); // Immediate heartbeat to establish leadership
+    }
+
+    void Raft::send_heartbeats()
+    {
+        if (current_state.load() != States::Leader)
+        {
+            return;
+        }
 
         for (const auto &peer : peers_)
         {
-            if (match_index[peer.first] >= n)
+            if (peer.first == id)
+                continue;
+
+            // Replicate entries to the peer
+            replicate_to_peer(peer.first);
+        }
+    }
+
+    void Raft::replicate_logs()
+    {
+        if (current_state.load() != States::Leader)
+        {
+            return;
+        }
+
+        logger->info("Leader {} starting replication", id);
+
+        for (const auto &peer : peers_)
+        {
+            if (peer.first == id)
+                continue;
+
+            replicate_to_peer(peer.first);
+        }
+    }
+
+    bool Raft::replicate_to_peer(uint64_t peer_id)
+    {
+        if (current_state.load() != States::Leader)
+            return false;
+
+        auto context = create_context(peer_id);
+
+        uint64_t next_idx = next_index[peer_id];
+        uint64_t prev_index = next_idx - 1;
+        uint64_t prev_term = (prev_index < log.size()) ? log[prev_index].term() : 0;
+
+        raftpb::AppendEntriesRequest request;
+        request.set_term(current_term.load());
+        request.set_leaderid(id);
+        request.set_prevlogindex(prev_index);
+        request.set_prevlogterm(prev_term);
+        request.set_leadercommit(commit_index.load());
+
+        // Append new entries starting from nextIndex[peer_id]
+        for (size_t i = next_idx; i < log.size(); i++)
+        {
+            *request.add_entries() = log[i];
+        }
+
+        // Only log if we're sending actual entries
+        if (request.entries_size() > 0)
+        {
+            logger->info("Leader {} sending entries to {} from index {}",
+                         id, peer_id, next_idx);
+        }
+
+        raftpb::AppendEntriesReply reply;
+        auto status = peers_[peer_id]->AppendEntries(&*context, request, &reply);
+
+        if (!status.ok())
+        {
+            logger->info("Failed to replicate to {}", peer_id);
+            return false;
+        }
+
+        if (reply.term() > current_term.load())
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            logger->info("Node {} stepping down - higher term {} from {}",
+                         id, reply.term(), peer_id);
+            current_term.store(reply.term());
+            current_state.store(States::Follower);
+            voted_for.store(0);
+            is_leader.store(false);
+            current_leader_id.store(0);
+            return false;
+        }
+
+        if (reply.success())
+        {
+            // Update nextIndex and matchIndex
+            next_index[peer_id] = log.size();
+            match_index[peer_id] = log.size() - 1;
+            update_commit_index();
+            return true;
+        }
+        else
+        {
+            // Decrement nextIndex and retry
+            if (next_index[peer_id] > 1)
             {
-                replicas++;
-                logger->info("Peer {} has replicated index {}", peer.first, n);
+                next_index[peer_id]--;
+                logger->info("Decrementing nextIndex for {} to {}", peer_id, next_index[peer_id]);
+            }
+            return false;
+        }
+    }
+
+    void Raft::update_commit_index()
+    {
+        uint64_t N = commit_index.load() + 1;
+        uint64_t last_log_index = log.size() - 1;
+
+        for (; N <= last_log_index; N++)
+        {
+            int count = 1; // Include self
+            for (const auto &peer : peers_)
+            {
+                if (peer.first == id)
+                    continue;
+                if (match_index[peer.first] >= N)
+                {
+                    count++;
+                }
+            }
+
+            if (count > peers_.size() / 2 && log[N].term() == current_term.load())
+            {
+                commit_index.store(N);
+                logger->info("Leader {} updated commit index to {}", id, N);
             }
         }
 
-        logger->info("Index {} has {} replicas (need {})",
-                     n, replicas, (peers_.size() / 2) + 1);
+        apply_committed_entries();
+    }
 
-        if (replicas > peers_.size() / 2)
+    void Raft::apply_committed_entries()
+    {
+        uint64_t current_last = last_applied.load();
+        uint64_t current_commit = commit_index.load();
+
+        while (current_last < current_commit)
         {
-            uint64_t old_commit = commit_index.load();
-            commit_index.store(n);
-            logger->info("Leader {} advancing commit index {} -> {} and apply entries",
-                         id, old_commit, n);
-            apply_committed_entries();
+            current_last++;
+
+            if (current_last > 0 && current_last < log.size())
+            {
+                ApplyResult result;
+                result.valid = true;
+                result.index = current_last;
+                result.data = log[current_last].command();
+                apply(result);
+                logger->info("Node {} applied entry {}", id, current_last);
+            }
+
+            last_applied.store(current_last);
         }
     }
-}
 
-void Raft::apply_committed_entries()
-{
-    int64_t current_last_applied = last_applied.load();
-    int64_t current_commit = commit_index.load();
-
-    logger->info("Checking for entries to apply: lastApplied={}, commitIndex={}",
-                  current_last_applied, current_commit);
-
-    while (current_last_applied < current_commit)
+    grpc::Status RaftServiceHandler::AppendEntries(
+        grpc::ServerContext *context,
+        const raftpb::AppendEntriesRequest *request,
+        raftpb::AppendEntriesReply *reply)
     {
-        logger->info("Applying entries to state machine");
+        std::lock_guard<std::mutex> lock(raft.mtx);
 
-        current_last_applied++;
-
-        ApplyResult result;
-        result.valid = true;
-        result.index = current_last_applied;
-        result.data = log[current_last_applied].command();
-
-        logger->info("Node {} applying entry {} to state machine: '{}'",
-                     id, current_last_applied, result.data);
-        apply(result);
-        last_applied.store(current_last_applied);
-        logger->info("Applied entries to state machine commit: {}, last applied: {}", commit_index.load(), last_applied.load());
-    }
-}
-
-grpc::Status RaftServiceHandler::AppendEntries(
-    grpc::ServerContext *context,
-    const raftpb::AppendEntriesRequest *request,
-    raftpb::AppendEntriesReply *reply)
-{
-
-    reply->set_term(raft.current_term.load());
-
-    // Only log non-heartbeat AppendEntries
-    if (request->entries_size() > 0)
-    {
-        raft.logger->info("Node {} received AppendEntries from {}: prevIndex={}, entries={}, commit={}",
-                          raft.id, request->leaderid(), request->prevlogindex(),
-                          request->entries_size(), request->leadercommit());
-    }
-
-    if (request->term() < raft.current_term.load())
-    {
-        raft.logger->warn("Node {} rejected AppendEntries: term {} < {}",
-                          raft.id, request->term(), raft.current_term.load());
+        reply->set_term(raft.current_term.load());
         reply->set_success(false);
+
+        // Reject if term is outdated
+        if (request->term() < raft.current_term.load())
+        {
+            return grpc::Status::OK;
+        }
+
+        // If we see a higher term, update our state
+        if (request->term() > raft.current_term.load())
+        {
+            raft.current_term.store(request->term());
+            raft.current_state.store(States::Follower);
+            raft.voted_for.store(0);
+            raft.is_leader.store(false);
+            raft.current_leader_id.store(0);
+        }
+
+        // Accept leader
+        raft.current_leader_id.store(request->leaderid());
+        raft.last_heartbeat_time = std::chrono::steady_clock::now();
+
+        // Reset election timeout
+        raft.election_timeout = raft.get_randomized_election_timeout();
+
+        // Check log consistency
+        uint64_t prev_log_index = request->prevlogindex();
+        uint64_t prev_log_term = request->prevlogterm();
+
+        if (prev_log_index >= raft.log.size())
+        {
+            // Missing entry
+            raft.logger->info("Node {} missing entry at index {}", raft.id, prev_log_index);
+            return grpc::Status::OK;
+        }
+        else if (raft.log[prev_log_index].term() != prev_log_term)
+        {
+            // Term mismatch
+            raft.logger->info("Node {} term mismatch at index {} (expected {}, got {})",
+                         raft.id, prev_log_index, raft.log[prev_log_index].term(), prev_log_term);
+            // Delete conflicting entry and all that follow
+            raft.log.resize(prev_log_index);
+            return grpc::Status::OK;
+        }
+
+        // Append any new entries not already in the log
+        uint64_t index = prev_log_index + 1;
+        for (const auto &entry : request->entries())
+        {
+            if (index < raft.log.size())
+            {
+                // Overwrite conflicting entries
+                raft.log[index] = entry;
+            }
+            else
+            {
+                // Append new entries
+                raft.log.push_back(entry);
+            }
+            raft.logger->info("Node {} appended entry at index {}", raft.id, index);
+            index++;
+        }
+
+        // Update commit index if needed
+        if (request->leadercommit() > raft.commit_index.load())
+        {
+            uint64_t new_commit_index = std::min(request->leadercommit(), static_cast<int32_t>( raft.log.size() - 1));
+            raft.commit_index.store(new_commit_index);
+            raft.apply_committed_entries();
+        }
+
+        reply->set_success(true);
         return grpc::Status::OK;
     }
 
-    if (request->term() > raft.current_term.load())
+    grpc::Status RaftServiceHandler::RequestVote(
+        grpc::ServerContext *context,
+        const raftpb::RequestVoteRequest *request,
+        raftpb::RequestVoteReply *reply)
     {
-        raft.logger->info("Node {} updating term {} -> {} from leader {}",
-                          raft.id, raft.current_term.load(), request->term(), request->leaderid());
-        raft.current_term.store(request->term());
-        raft.current_state.store(States::Follower);
-        raft.voted_for.store(0);
-        raft.is_leader.store(false);
-    }
+        std::lock_guard<std::mutex> lock(raft.mtx);
 
-    raft.last_heartbeat_time = std::chrono::steady_clock::now();
+        reply->set_term(raft.current_term.load());
+        reply->set_votegranted(false);
 
-    // Check log consistency
-    if (request->prevlogindex() >= 0)
-    {
-        if (request->prevlogindex() >= raft.log.size() ||
-            (raft.log[request->prevlogindex()].term() != request->prevlogterm()))
+        // Reject if term is older
+        if (request->term() < raft.current_term.load())
         {
-            // raft.logger->warn("Node {} log mismatch: prevIndex={}, logSize={}",
-            //                   raft.id, request->prevlogindex(), raft.log.size());
-            reply->set_success(false);
             return grpc::Status::OK;
         }
-    }
 
-    // Process new entries
-    if (request->entries_size() > 0)
-    {
-        raft.logger->info("Node {} processing {} new entries",
-                          raft.id, request->entries_size());
-    }
-
-    size_t new_index = request->prevlogindex() + 1;
-
-    // Truncate conflicting entries
-    if (new_index < raft.log.size())
-    {
-        raft.logger->info("Node {} truncating log from index {}",
-                          raft.id, new_index);
-        raft.log.resize(new_index);
-    }
-
-    // Append new entries
-    for (const auto &entry : request->entries())
-    {
-        if (new_index >= raft.log.size())
+        // If we see a higher term, become follower
+        if (request->term() > raft.current_term.load())
         {
-            raft.log.push_back(entry);
-            raft.logger->info("Node {} appending new entry at {}: term={}, data='{}'",
-                               raft.id, new_index, entry.term(), entry.command());
+            raft.current_term.store(request->term());
+            raft.current_state.store(States::Follower);
+            raft.voted_for.store(0);
+            raft.is_leader.store(false);
+            raft.current_leader_id.store(0);
         }
-        new_index++;
-    }
 
-    // Update commit index
-    if (request->leadercommit() > raft.commit_index.load())
-    {
-        uint64_t old_commit = raft.commit_index.load();
-        raft.commit_index.store(std::min(request->leadercommit(),
-                                         static_cast<int32_t>(raft.log.size() - 1)));
-
-        raft.logger->info("Node {} updating commit index {} -> {}",
-                          raft.id, old_commit, raft.commit_index.load());
-
-        if (raft.commit_index.load() > old_commit)
+        // Check if we have already voted in this term
+        if (raft.voted_for.load() == 0 || raft.voted_for.load() == request->candidateid())
         {
-            raft.logger->info("Node {}:{} applying the udpates", raft.id, raft._get_state());
-                raft.apply_committed_entries();
+            // Check if candidate's log is at least as up-to-date as our log
+            uint64_t last_log_index = raft.log.size() - 1;
+            uint64_t last_log_term = raft.log.back().term();
+
+            bool up_to_date = (request->lastlogterm() > last_log_term) ||
+                              (request->lastlogterm() == last_log_term && request->lastlogindex() >= last_log_index);
+
+            if (up_to_date)
+            {
+                raft.voted_for.store(request->candidateid());
+                reply->set_votegranted(true);
+                raft.last_heartbeat_time = std::chrono::steady_clock::now();
+                raft.logger->info("Node {} granted vote to {} for term {}",
+                             raft.id, request->candidateid(), request->term());
+            }
         }
+
+        return grpc::Status::OK;
     }
 
-    reply->set_success(true);
-    return grpc::Status::OK;
-}
-// RequestVote RPC Handler
-grpc::Status RaftServiceHandler::RequestVote(grpc::ServerContext *context,
-                                             const raftpb::RequestVoteRequest *request,
-                                             raftpb::RequestVoteReply *reply) {
-  uint64_t req_term = request->term();
-  uint64_t current_term = raft.current_term.load();
-
-  if (req_term < current_term) {
-    reply->set_term(current_term);
-    reply->set_votegranted(false);
-    return grpc::Status::OK;
-  }
-
-  if (req_term > current_term) {
-    raft.current_term.store(req_term);
-    raft.current_state.store(States::Follower);
-    raft.voted_for.store(0);
-    raft.is_leader.store(false);
-  }
-
-  uint64_t voted_for = raft.voted_for.load();
-  if (voted_for == 0 || voted_for == request->candidateid()) {
-    raft.voted_for.store(request->candidateid());
-    reply->set_votegranted(true);
-
-    // Reset election timer
-    raft.last_heartbeat_time = std::chrono::steady_clock::now();
-  } else {
-    reply->set_votegranted(false);
-  }
-
-  reply->set_term(raft.current_term.load());
-  return grpc::Status::OK;
-}
-
+    RaftServiceHandler::RaftServiceHandler(Raft &raft_instance) : raft(raft_instance)
+    {
+        // Constructor implementation
+    }
 } // namespace rafty

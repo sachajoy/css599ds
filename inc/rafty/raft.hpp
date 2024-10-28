@@ -110,6 +110,7 @@ namespace rafty
         bool replicate_to_peer(uint64_t peer_id);
         void update_commit_index();
         void apply_committed_entries();
+        std::atomic<uint64_t> current_leader_id{0};
 
         void log_cluster_state(const std::string &event)
         {
