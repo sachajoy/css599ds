@@ -57,22 +57,36 @@ namespace rafty
 
         raft_thread = std::thread([this]()
                                   {
-            while (!this->is_dead()) {
-                auto now = std::chrono::steady_clock::now();
+        while (!this->is_dead()) {
+            auto now = std::chrono::steady_clock::now();
 
-                if (current_state.load() != States::Leader &&
-                    now - last_heartbeat_time >= election_timeout) {
-                    become_candidate();
+            bool is_leader = (current_state.load() == States::Leader);
+            bool should_start_election = false;
+            bool should_send_heartbeat = false;
+
+            {
+                std::lock_guard<std::mutex> lock(mtx);
+
+                if (!is_leader && now - last_heartbeat_time >= election_timeout) {
+                    should_start_election = true;
                 }
 
-                if (current_state.load() == States::Leader &&
-                    now - last_heartbeat_time >= std::chrono::milliseconds(heartbeat_interval_ms)) {
-                    send_heartbeats();
-                    last_heartbeat_time = now;
+                if (is_leader && now - last_heartbeat_time >= std::chrono::milliseconds(heartbeat_interval_ms)) {
+                    should_send_heartbeat = true;
+                    last_heartbeat_time = now; // Update inside the lock
                 }
+            }
 
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            } });
+            if (should_start_election) {
+                become_candidate();
+            }
+
+            if (should_send_heartbeat) {
+                send_heartbeats();
+            }
+
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        } });
     }
 
     State Raft::get_state() const
@@ -427,7 +441,7 @@ namespace rafty
         {
             // Term mismatch
             raft.logger->info("Node {} term mismatch at index {} (expected {}, got {})",
-                         raft.id, prev_log_index, raft.log[prev_log_index].term(), prev_log_term);
+                              raft.id, prev_log_index, raft.log[prev_log_index].term(), prev_log_term);
             // Delete conflicting entry and all that follow
             raft.log.resize(prev_log_index);
             return grpc::Status::OK;
@@ -454,7 +468,7 @@ namespace rafty
         // Update commit index if needed
         if (request->leadercommit() > raft.commit_index.load())
         {
-            uint64_t new_commit_index = std::min(request->leadercommit(), static_cast<int32_t>( raft.log.size() - 1));
+            uint64_t new_commit_index = std::min(request->leadercommit(), static_cast<int32_t>(raft.log.size() - 1));
             raft.commit_index.store(new_commit_index);
             raft.apply_committed_entries();
         }
@@ -505,7 +519,7 @@ namespace rafty
                 reply->set_votegranted(true);
                 raft.last_heartbeat_time = std::chrono::steady_clock::now();
                 raft.logger->info("Node {} granted vote to {} for term {}",
-                             raft.id, request->candidateid(), request->term());
+                                  raft.id, request->candidateid(), request->term());
             }
         }
 
