@@ -5,11 +5,12 @@
 #include <grpcpp/completion_queue.h>
 #include <grpcpp/server.h>
 #include <grpcpp/server_builder.h>
+#include <grpcpp/server_context.h>
 #include <grpcpp/support/status.h>
+#include <grpcpp/support/sync_stream.h>
 #include <iostream>
 #include <memory>
 #include <string>
-#include <thread>
 #include "common/common.hpp"
 #include "common/utils/net_intercepter.hpp"
 #include "rafty/raft.hpp"
@@ -192,6 +193,17 @@ public:
     return grpc::Status::OK;
   }
 
+  grpc::Status Apply(
+    grpc::ServerContext *context,
+    const google::protobuf::Empty *request,
+    grpc::ServerWriter<testerpb::ApplyResult>* writer
+  ) override {
+    (void) context;
+    rafty::ApplyResult result;
+    this->applier(context, request, writer);
+    return grpc::Status::OK;
+  }
+
   inline void start_svr_loop() {
     this->node_svr->Wait();
   }
@@ -236,10 +248,6 @@ private:
     );
     auto stub = testerpb::TesterCommCtrlService::NewStub(std::move(channel));
     this->ctrl_svr = std::move(stub);
-
-    // assumption: the caller should not consume the MessageQueue
-    this->applier_sender = std::thread([this] { this->applier(); });
-    this->applier_checker = std::thread([this] { this->check_applier_reply(); });
   }
 
   inline void cleanup() {
@@ -248,10 +256,16 @@ private:
     if (this->ctrl_svr)
       this->ctrl_svr.reset();
     this->ready.close();
-    this->cq_.Shutdown();
   }
 
-  void applier() {
+  void applier(
+    grpc::ServerContext *context, 
+    const Empty *request, 
+    grpc::ServerWriter<testerpb::ApplyResult> *writer
+  ) {
+    (void) context;
+    (void) request;
+
     while (true) {
       if (this->stop.load())
         break;
@@ -261,42 +275,15 @@ private:
       if (result.valid) {
         grpc::ClientContext context;
 
-        testerpb::ApplyResult req;
-        req.set_valid(result.valid);
-        req.set_data(result.data);
-        req.set_index(result.index);
-        req.set_id(this->id);
-        
-        testerpb::CmdReply reply;
-        apply_resp_reader = this->ctrl_svr->AsyncApply(&context, req, &cq_);
-        apply_resp_reader->Finish(&apply_reply_, &apply_status_, this);
-        // std::thread([this, result] {
-        //   grpc::ClientContext context;
-        //   testerpb::ApplyResult req;
-        //   testerpb::CmdReply reply;
-        //   this->ctrl_svr->Apply(&context, req, &reply);
-        //   // fire and forget for now.
-        // }).detach();
+        testerpb::ApplyResult r;
+        r.set_valid(result.valid);
+        r.set_data(result.data);
+        r.set_index(result.index);
+        r.set_id(this->id);
+
+        writer->Write(r);
       } else {
         // ignore for now... invalid
-      }
-    }
-  }
-
-  void check_applier_reply() {
-    void *tag;
-    bool ok;
-    while (cq_.Next(&tag, &ok)) {
-      if (this->stop.load())
-        break;
-
-      if (ok) {
-        // gRPC operation completed, handle the result
-        if (apply_status_.ok()) {
-          // std::cout << "Data sent successfully!" << std::endl;
-        } else {
-          // std::cout << "Error sending data." << std::endl;
-        }
       }
     }
   }
@@ -313,14 +300,7 @@ private:
   std::atomic<bool> stop;
 
   // private members for applier
-  grpc::CompletionQueue cq_;
-  testerpb::CmdReply apply_reply_;
-  grpc::ClientContext apply_ctx_;
-  grpc::Status apply_status_;
   std::unique_ptr<grpc::ClientAsyncResponseReader<testerpb::CmdReply>> apply_resp_reader;
-
-  std::thread applier_sender;
-  std::thread applier_checker;
 };
 
 } // namespace toolings

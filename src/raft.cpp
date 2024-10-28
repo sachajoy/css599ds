@@ -125,7 +125,9 @@ namespace rafty
             match_index[id] = result.index;
         }
 
-        replicate_logs();
+        // Immediately send AppendEntries to replicate the new entry
+        send_heartbeats();
+
         return result;
     }
 
@@ -247,7 +249,6 @@ namespace rafty
             if (peer.first == id)
                 continue;
 
-            // Replicate entries to the peer
             replicate_to_peer(peer.first);
         }
     }
@@ -277,9 +278,16 @@ namespace rafty
 
         auto context = create_context(peer_id);
 
-        uint64_t next_idx = next_index[peer_id];
-        uint64_t prev_index = next_idx - 1;
-        uint64_t prev_term = (prev_index < log.size()) ? log[prev_index].term() : 0;
+        uint64_t next_idx;
+        uint64_t prev_index;
+        uint64_t prev_term;
+
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            next_idx = next_index[peer_id];
+            prev_index = next_idx - 1;
+            prev_term = (prev_index < log.size()) ? log[prev_index].term() : 0;
+        }
 
         raftpb::AppendEntriesRequest request;
         request.set_term(current_term.load());
@@ -289,16 +297,23 @@ namespace rafty
         request.set_leadercommit(commit_index.load());
 
         // Append new entries starting from nextIndex[peer_id]
-        for (size_t i = next_idx; i < log.size(); i++)
         {
-            *request.add_entries() = log[i];
+            std::lock_guard<std::mutex> lock(mtx);
+            for (size_t i = next_idx; i < log.size(); i++)
+            {
+                *request.add_entries() = log[i];
+            }
         }
 
-        // Only log if we're sending actual entries
+        // Log whether we're sending entries or just a heartbeat
         if (request.entries_size() > 0)
         {
             logger->info("Leader {} sending entries to {} from index {}",
                          id, peer_id, next_idx);
+        }
+        else
+        {
+            logger->info("Leader {} sending heartbeat to {}", id, peer_id);
         }
 
         raftpb::AppendEntriesReply reply;
@@ -325,14 +340,16 @@ namespace rafty
 
         if (reply.success())
         {
+            std::lock_guard<std::mutex> lock(mtx);
             // Update nextIndex and matchIndex
-            next_index[peer_id] = log.size();
-            match_index[peer_id] = log.size() - 1;
+            next_index[peer_id] = next_idx + request.entries_size();
+            match_index[peer_id] = next_index[peer_id] - 1;
             update_commit_index();
             return true;
         }
         else
         {
+            std::lock_guard<std::mutex> lock(mtx);
             // Decrement nextIndex and retry
             if (next_index[peer_id] > 1)
             {

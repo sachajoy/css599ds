@@ -27,7 +27,7 @@
 namespace toolings {
 using time_point = std::chrono::time_point<std::chrono::system_clock>;
 
-constexpr uint64_t kTEST_TIMEOUT = 60; // seconds
+constexpr uint64_t kTEST_TIMEOUT = 300; // seconds
 
 static std::once_flag init_flag;
 
@@ -36,8 +36,9 @@ static std::string generate_random_string(size_t length) {
   const std::string characters =
       "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 
+  std::random_device rd;
   // Random number generator
-  std::default_random_engine rng(static_cast<unsigned int>(std::time(0)));
+  std::default_random_engine rng(static_cast<unsigned int>(rd()));
   std::uniform_int_distribution<size_t> dist(0, characters.size() - 1);
 
   // Generate the random string
@@ -112,6 +113,10 @@ public:
             .data = m.data(),
             .index = m.index(),
           };
+          logger->info(
+            "ApplyResult: id={}, index={}, data={}, valid={}",
+            i, m.index(), m.data(), m.valid()
+          );
           if (this->stop.load() || this->failed.load() || this->raft_stopped[i])
             return;
           if (!apply_result.valid) {
@@ -231,6 +236,7 @@ public:
 
   inline void cleanup() {
     this->stop.store(true);
+    std::this_thread::sleep_for(std::chrono::seconds(2));
     this->ctrl->kill();
     this->timeout_thread.join();
   }

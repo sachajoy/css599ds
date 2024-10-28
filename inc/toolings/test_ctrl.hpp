@@ -16,6 +16,7 @@
 #include <grpcpp/health_check_service_interface.h>
 #include <grpcpp/server.h>
 #include <grpcpp/server_context.h>
+#include <grpcpp/support/sync_stream.h>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -59,6 +60,7 @@ public:
 
     // connect to raft nodes
     this->connect_to_raft_nodes(node_tester_ports);
+    this->server_apply_result_from_all_nodes();
   }
 
   ~RaftTestCtrl() {
@@ -66,6 +68,11 @@ public:
       this->server_->Shutdown();
     }
     for (auto &[id, thread] : this->node_threads) {
+      if (thread.joinable()) {
+        thread.join();
+      }
+    }
+    for (auto &thread : this->node_apply_threads) {
       if (thread.joinable()) {
         thread.join();
       }
@@ -158,12 +165,29 @@ public:
     }
   }
 
-  grpc::Status Apply(ServerContext *context, const testerpb::ApplyResult *req,
-                     testerpb::CmdReply *reply) override {
-    (void)context;
-    this->applier_func(*req);
-    reply->set_success(true);
-    return grpc::Status::OK;
+  inline void server_apply_result_from_all_nodes() {
+    for (const auto &[id, _] : this->nodes) {
+      this->node_apply_threads.push_back(
+        std::thread([this, id] { this->serve_apply_result(id); })
+      );
+    }
+  }
+
+  void serve_apply_result(uint64_t id) {
+    google::protobuf::Empty request;
+    grpc::ClientContext context;
+
+    std::unique_ptr<grpc::ClientReader<testerpb::ApplyResult>> reader(
+      this->nodes[id]->Apply(&context, request)
+    );
+
+    testerpb::ApplyResult result;
+    while (reader->Read(&result)) {
+      result.set_id(id);
+      this->applier_func(result);
+    }
+
+    grpc::Status status = reader->Finish();
   }
 
   grpc::Status ReportReady(ServerContext *context,
@@ -422,6 +446,7 @@ private:
 
   std::unique_ptr<Server> server_;
   std::unordered_map<uint64_t, std::thread> node_threads;
+  std::vector<std::thread> node_apply_threads;
   std::unordered_map<uint64_t, pid_t> node_pids;
 
   std::unordered_map<uint64_t,
