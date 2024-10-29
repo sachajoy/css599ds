@@ -116,7 +116,7 @@ inline logger::logger(const std::string &name) {
           name, sinks.begin(), sinks.end(), spdlog::thread_pool(),
           spdlog::async_overflow_policy::block);
       spdlog::register_logger(logger);
-      spdlog::flush_every(std::chrono::seconds(3));
+      spdlog::flush_every(std::chrono::seconds(1));
       this->_logger = std::move(logger);
     } else {
       this->_logger = std::move(spdlogger);
