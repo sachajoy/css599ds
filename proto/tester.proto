@@ -20,6 +20,8 @@ service TesterCommNodeService {
     rpc GetState(google.protobuf.Empty) returns (State) {}
     rpc Propose(ProposalReq) returns (ProposalResult) {}
 
+    rpc ProposeSync(ProposalReq) returns (ProposalResult) {}
+
     // streaming service for Apply
     rpc Apply(google.protobuf.Empty) returns (stream ApplyResult) {}
 }

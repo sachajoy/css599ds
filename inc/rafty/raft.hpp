@@ -46,6 +46,7 @@ namespace rafty
         void run();                                      // lab 1
         State get_state() const;                         // lab 1
         ProposalResult propose(const std::string &data); // lab 2
+        ProposalResult propose_sync(const std::string &data);
 
         void send_heartbeats();
         void become_candidate();
@@ -85,6 +86,7 @@ namespace rafty
 
         // logger is available for you to logging information.
         std::unique_ptr<rafty::utils::logger> logger;
+        std::condition_variable commit_cv;
 
     public:
         std::atomic<States> current_state{States::Follower};

@@ -408,6 +408,33 @@ public:
     return proposals;
   }
 
+  inline std::vector<testerpb::ProposalResult>
+  propose_to_all_sync(const std::string &data, const std::unordered_map<uint64_t, bool> connected = {}) {
+    std::vector<std::future<testerpb::ProposalResult>> futs;
+    for (const auto &[id, stub] : nodes) {
+      if (!connected.empty() && !connected.at(id)) {
+        continue;
+      }
+      futs.push_back(std::async(std::launch::async, [this, id, &data]() {
+        testerpb::ProposalReq request;
+        request.set_data(data);
+        testerpb::ProposalResult response;
+        grpc::ClientContext context;
+        auto status = this->nodes[id]->ProposeSync(&context, request, &response);
+        if (status.ok()) {
+          return response;
+        }
+        return response;
+      }));
+    }
+    std::vector<testerpb::ProposalResult> proposals;
+    for (auto &fut : futs) {
+      auto p = fut.get();
+      proposals.push_back(p);
+    }
+    return proposals;
+  }
+
   inline std::optional<testerpb::ProposalResult>
   propose_to_one(uint64_t id, const std::string &data) {
     if (nodes.find(id) == nodes.end()) {
@@ -419,6 +446,23 @@ public:
     testerpb::ProposalResult response;
     grpc::ClientContext context;
     auto status = stub->Propose(&context, request, &response);
+    if (status.ok()) {
+      return {response};
+    }
+    return std::nullopt;
+  }
+
+  inline std::optional<testerpb::ProposalResult>
+  propose_to_one_sync(uint64_t id, const std::string &data) {
+    if (nodes.find(id) == nodes.end()) {
+      return std::nullopt;
+    }
+    auto &stub = nodes.at(id);
+    testerpb::ProposalReq request;
+    request.set_data(data);
+    testerpb::ProposalResult response;
+    grpc::ClientContext context;
+    auto status = stub->ProposeSync(&context, request, &response);
     if (status.ok()) {
       return {response};
     }
