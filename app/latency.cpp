@@ -41,32 +41,6 @@ void signal_handler(int signal) {
 }
 
 /********************* CODES TO FILL IN *********************/
-// template <size_t N>
-// double compute_avg(const std::array<uint64_t, N>& values) {
-//   // todo: implement the function
-// }
-
-// template <bool SORTED = false, size_t N>
-// double compute_p50(std::array<uint64_t, N>& values) {
-//   // todo: implement the function
-// }
-
-// template <bool SORTED = false, size_t N>
-// double compute_p90(std::array<uint64_t, N>& values) {
-//   // todo: implement the function
-// }
-
-// template <bool SORTED = false, size_t N>
-// double compute_p99(std::array<uint64_t, N>& values) {
-//   // todo: implement the function
-// }
-
-// void measure_once(toolings::RaftTestCtrl &ctrl) {
-//   // todo: implement the function and do the measurement
-
-//   std::string data = "hello, world";
-//   ctrl.propose_to_all_sync(data);
-// }
 
 template <size_t N>
 double compute_avg(const std::array<uint64_t, N>& values) {
@@ -111,20 +85,19 @@ void measure_once(toolings::RaftTestCtrl &ctrl) {
     latencies[i] = latency;
   }
 
-  // Compute metrics
   double avg_latency = compute_avg(latencies);
   double p50_latency = compute_p50(latencies);
-  double p90_latency = compute_p90(latencies);
   double p99_latency = compute_p99(latencies);
 
-  // Output the results
-  std::cout << "-------------------------------" << std::endl;
-  std::cout << "Latency Metrics (Microseconds)" << std::endl;
-  std::cout << "-------------------------------" << std::endl;
-  std::cout << "Average Latency: " << avg_latency << std::endl;
-  std::cout << "P50 Latency    : " << p50_latency << std::endl;
-  std::cout << "P90 Latency    : " << p90_latency << std::endl;
-  std::cout << "P99 Latency    : " << p99_latency << std::endl;
+
+  std::cout << "######################################" << std::endl;
+  std::cout << "#      latAvg       latP50      latP99" << std::endl;
+  std::cout << "#                    (ms)         (ms)" << std::endl;
+  std::cout << "--------------------------------------" << std::endl;
+  std::cout << std::fixed << std::setprecision(2)
+            << std::setw(12) << avg_latency
+            << std::setw(13) << p50_latency
+            << std::setw(13) << p99_latency << std::endl;
 }
 
 /********************* CODES TO FILL IN *********************/

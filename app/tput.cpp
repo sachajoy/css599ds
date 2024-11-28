@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <fstream> // For file output
 #include <iomanip> // For formatted output
+#include <iostream> // For std::cout
 #include <memory>
 #include <numeric> // For std::accumulate
 #include <thread>  // For std::thread
@@ -37,7 +38,7 @@ void signal_handler(int signal)
         std::cout << "Caught SIGINT (Ctrl+C), cleaning up..." << std::endl;
         if (::kill(-pgid, SIGKILL) == 0)
         {
-            // well... dead...
+            // Process group killed successfully
         }
         else
         {
@@ -50,7 +51,7 @@ void signal_handler(int signal)
 
 void run_raft_servers(toolings::RaftTestCtrl &ctrl)
 {
-    ctrl.register_applier_handler({[](testerpb::ApplyResult _) -> void { /* Do nothing */ }});
+    ctrl.register_applier_handler({[](testerpb::ApplyResult) -> void { /* Do nothing */ }});
     ctrl.run();
     std::this_thread::sleep_for(std::chrono::seconds(3));
 }
@@ -66,51 +67,54 @@ void measure_throughput(toolings::RaftTestCtrl &ctrl, size_t num_clients, std::o
     std::vector<std::thread> client_threads;
     std::vector<std::array<uint64_t, NUM_REQUESTS>> client_latencies(num_clients);
 
-    // Launch clients in separate threads
     for (size_t client_id = 0; client_id < num_clients; ++client_id)
     {
         client_threads.emplace_back([&, client_id]()
                                     {
-      for (size_t i = 0; i < NUM_REQUESTS; ++i) {
-        std::string data = "hello, world " + std::to_string(client_id) + "_" + std::to_string(i);
-        auto start = std::chrono::high_resolution_clock::now();
-        ctrl.propose_to_all_sync(data);
-        auto end = std::chrono::high_resolution_clock::now();
-        auto latency = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
-        client_latencies[client_id][i] = latency;
-      } });
+            for (size_t i = 0; i < NUM_REQUESTS; ++i) {
+                std::string data = "hello, world " + std::to_string(client_id) + "_" + std::to_string(i);
+                auto start = std::chrono::high_resolution_clock::now();
+                ctrl.propose_to_all_sync(data);
+                auto end = std::chrono::high_resolution_clock::now();
+                auto latency = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
+                client_latencies[client_id][i] = latency;
+            } });
     }
 
-    // Wait for all clients to finish
     for (auto &thread : client_threads)
     {
         thread.join();
     }
 
-    // Aggregate latencies
     std::vector<uint64_t> all_latencies;
     for (const auto &latencies : client_latencies)
     {
         all_latencies.insert(all_latencies.end(), latencies.begin(), latencies.end());
     }
 
-    // Sort latencies for percentile calculation
     std::sort(all_latencies.begin(), all_latencies.end());
 
-    // Compute metrics
-    double avg_latency = std::accumulate(all_latencies.begin(), all_latencies.end(), uint64_t(0)) / static_cast<double>(all_latencies.size());
-    double p50_latency = all_latencies[all_latencies.size() * 0.50];
-    double p90_latency = all_latencies[all_latencies.size() * 0.90];
-    double p99_latency = all_latencies[all_latencies.size() * 0.99];
-    double throughput = (num_clients * NUM_REQUESTS) / (all_latencies.back() / 1e6); // ops/sec
 
-    // Write results to file
-    result_file << std::setw(12) << num_clients << "\t"
-                << std::setw(8) << std::fixed << std::setprecision(2) << avg_latency << "\t"
-                << std::setw(8) << p50_latency << "\t"
-                << std::setw(8) << p90_latency << "\t"
-                << std::setw(8) << p99_latency << "\t"
-                << std::setw(10) << throughput << "\n";
+    double avg_latency = std::accumulate(all_latencies.begin(), all_latencies.end(), uint64_t(0)) / static_cast<double>(all_latencies.size());
+    double p50_latency = all_latencies[static_cast<size_t>(all_latencies.size() * 0.50)];
+    double p90_latency = all_latencies[static_cast<size_t>(all_latencies.size() * 0.90)];
+    double p99_latency = all_latencies[static_cast<size_t>(all_latencies.size() * 0.99)];
+
+
+    double total_time = all_latencies.back() / 1e6; 
+    double throughput = (num_clients * NUM_REQUESTS) / total_time;
+
+
+    std::ostringstream output_line;
+    output_line << std::setw(12) << num_clients
+                << std::setw(13) << std::fixed << std::setprecision(2) << avg_latency
+                << std::setw(13) << p50_latency
+                << std::setw(13) << p90_latency
+                << std::setw(13) << p99_latency
+                << std::setw(16) << static_cast<int>(throughput);
+
+    std::cout << output_line.str() << std::endl;
+    result_file << output_line.str() << std::endl;
 }
 
 int main(int argc, char **argv)
@@ -162,19 +166,21 @@ int main(int argc, char **argv)
     if (!logger)
     {
         logger = spdlog::basic_logger_mt(
-            logger_name, std::format("logs/{}.log", logger_name), true);
+            logger_name, fmt::format("logs/{}.log", logger_name), true);
     }
     spdlog::flush_every(std::chrono::seconds(3));
 
     std::ofstream result_file("result.txt");
-    result_file << std::setw(12) << "clientCount" << "\t"
-                << std::setw(8) << "latAvg" << "\t"
-                << std::setw(8) << "latP50" << "\t"
-                << std::setw(8) << "latP90" << "\t"
-                << std::setw(8) << "latP99" << "\t"
-                << std::setw(10) << "throughput" << "\n";
-    result_file << std::string(60, '-') << "\n";
 
+    // Print headers once before the loop to both terminal and file
+    std::string header = "##################################################################################\n"
+                         "# clientCount      latAvg       latP50       latP90       latP99        throughput\n"
+                         "#                    (ms)         (ms)         (ms)         (ms)         (ops/sec)\n"
+                         "----------------------------------------------------------------------------------";
+    std::cout << header << std::endl;
+    result_file << header << std::endl;
+
+    // Adjust the loop to match the sample output client counts (1 and 2)
     for (size_t client_count = 1; client_count <= max_client_count; client_count *= 2)
     {
         toolings::RaftTestCtrl ctrl(
