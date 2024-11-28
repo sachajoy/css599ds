@@ -10,6 +10,7 @@
 #include <thread>  // For std::thread
 #include <unordered_map>
 #include <vector>
+#include <signal.h> // For signal handling
 
 #include "absl/flags/flag.h"
 #include "absl/flags/parse.h"
@@ -27,7 +28,8 @@ ABSL_FLAG(uint64_t, num, 3, "number of nodes to spawn (>= 3)");
 ABSL_FLAG(std::string, bin, "./node", "the binary of node app");
 ABSL_FLAG(int, verbosity, 1, "Verbosity level: 0 (silent), 1 (raft message (file sink only))");
 ABSL_FLAG(int, fail_type, 0, "Failure Type: 0 (disconnection), 1 (partition)");
-ABSL_FLAG(size_t, max_client_count, 0, "Maximum number of clients to run the benchmark with");
+// Remove the flag definition for max_client_count
+// ABSL_FLAG(size_t, max_client_count, 0, "Maximum number of clients to run the benchmark with");
 
 static pid_t pgid = 0;
 
@@ -94,16 +96,13 @@ void measure_throughput(toolings::RaftTestCtrl &ctrl, size_t num_clients, std::o
 
     std::sort(all_latencies.begin(), all_latencies.end());
 
-
     double avg_latency = std::accumulate(all_latencies.begin(), all_latencies.end(), uint64_t(0)) / static_cast<double>(all_latencies.size());
     double p50_latency = all_latencies[static_cast<size_t>(all_latencies.size() * 0.50)];
     double p90_latency = all_latencies[static_cast<size_t>(all_latencies.size() * 0.90)];
     double p99_latency = all_latencies[static_cast<size_t>(all_latencies.size() * 0.99)];
 
-
     double total_time = all_latencies.back() / 1e6; 
     double throughput = (num_clients * NUM_REQUESTS) / total_time;
-
 
     std::ostringstream output_line;
     output_line << std::setw(12) << num_clients
@@ -119,17 +118,34 @@ void measure_throughput(toolings::RaftTestCtrl &ctrl, size_t num_clients, std::o
 
 int main(int argc, char **argv)
 {
-    absl::ParseCommandLine(argc, argv);
+    // Parse command-line flags and capture positional arguments
+    std::vector<char*> positional_args = absl::ParseCommandLine(argc, argv);
 
     auto num = absl::GetFlag(FLAGS_num);
     auto binary_path = absl::GetFlag(FLAGS_bin);
     auto fail_type = absl::GetFlag(FLAGS_fail_type);
     auto verbosity = absl::GetFlag(FLAGS_verbosity);
-    auto max_client_count = absl::GetFlag(FLAGS_max_client_count);
 
-    // Set default max client count to 3 if not provided or if provided as 0
-    if (max_client_count == 0)
+    // Default max_client_count
+    size_t max_client_count = 0;
+
+    // Check if a positional argument is provided for max_client_count
+    if (positional_args.size() > 1)
     {
+        // Convert positional argument to size_t
+        try
+        {
+            max_client_count = std::stoul(positional_args[1]);
+        }
+        catch (const std::exception &e)
+        {
+            std::cerr << "Invalid max_client_count value: " << positional_args[1] << std::endl;
+            return 1;
+        }
+    }
+    else
+    {
+        // Set default max client count to 3 if not provided
         max_client_count = 3;
     }
 
