@@ -131,6 +131,62 @@ namespace rafty
         return result;
     }
 
+    ProposalResult Raft::propose_sync(const std::string &data)
+{
+    ProposalResult result;
+    result.term = current_term.load();
+    result.is_leader = (current_state.load() == States::Leader);
+
+    if (!result.is_leader)
+    {
+        logger->info("Node {} rejecting proposal: not leader (term {})",
+                     id, current_term.load());
+        result.success = false;
+        return result;
+    }
+
+    uint64_t entry_index;
+
+    {
+        std::lock_guard<std::mutex> lock(mtx);
+
+        raftpb::Entry entry;
+        entry.set_term(current_term.load());
+        entry.set_command(data);
+
+        // Append the new entry to the log
+        log.push_back(entry);
+        entry_index = log.size() - 1; // Indexing starts from 1
+        result.index = entry_index;
+
+        logger->info("Leader {} adding entry at index {}", id, entry_index);
+        match_index[id] = entry_index;
+    }
+
+    // Immediately send AppendEntries to replicate the new entry
+    send_heartbeats();
+
+    {
+        std::unique_lock<std::mutex> lock(mtx);
+        commit_cv.wait(lock, [this, entry_index]()
+        {
+            return commit_index.load() >= entry_index || !this->is_leader.load();
+        });
+    }
+
+    // Check if the entry was committed
+    if (commit_index.load() >= entry_index)
+    {
+        result.success = true;
+    }
+    else
+    {
+        result.success = false;
+    }
+
+    return result;
+}
+
     void Raft::become_candidate()
     {
         {
@@ -335,6 +391,7 @@ namespace rafty
             voted_for.store(0);
             is_leader.store(false);
             current_leader_id.store(0);
+            commit_cv.notify_all();
             return false;
         }
 
@@ -360,33 +417,64 @@ namespace rafty
         }
     }
 
+    // void Raft::update_commit_index()
+    // {
+    //     uint64_t N = commit_index.load() + 1;
+    //     uint64_t last_log_index = log.size() - 1;
+
+    //     for (; N <= last_log_index; N++)
+    //     {
+    //         int count = 1; // Include self
+    //         for (const auto &peer : peers_)
+    //         {
+    //             if (peer.first == id)
+    //                 continue;
+    //             if (match_index[peer.first] >= N)
+    //             {
+    //                 count++;
+    //             }
+    //         }
+
+    //         if (count > peers_.size() / 2 && log[N].term() == current_term.load())
+    //         {
+    //             commit_index.store(N);
+    //             logger->info("Leader {} updated commit index to {}", id, N);
+    //         }
+    //     }
+
+    //     apply_committed_entries();
+    // }
+
     void Raft::update_commit_index()
+{
+    uint64_t N = commit_index.load() + 1;
+    uint64_t last_log_index = log.size() - 1;
+
+    for (; N <= last_log_index; N++)
     {
-        uint64_t N = commit_index.load() + 1;
-        uint64_t last_log_index = log.size() - 1;
-
-        for (; N <= last_log_index; N++)
+        int count = 1; // Include self
+        for (const auto &peer : peers_)
         {
-            int count = 1; // Include self
-            for (const auto &peer : peers_)
+            if (peer.first == id)
+                continue;
+            if (match_index[peer.first] >= N)
             {
-                if (peer.first == id)
-                    continue;
-                if (match_index[peer.first] >= N)
-                {
-                    count++;
-                }
-            }
-
-            if (count > peers_.size() / 2 && log[N].term() == current_term.load())
-            {
-                commit_index.store(N);
-                logger->info("Leader {} updated commit index to {}", id, N);
+                count++;
             }
         }
 
-        apply_committed_entries();
+        if (count > peers_.size() / 2 && log[N].term() == current_term.load())
+        {
+            commit_index.store(N);
+            logger->info("Leader {} updated commit index to {}", id, N);
+
+            // Notify waiting threads that commit_index has been updated
+            commit_cv.notify_all();
+        }
     }
+
+    apply_committed_entries();
+}
 
     void Raft::apply_committed_entries()
     {

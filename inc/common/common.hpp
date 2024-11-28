@@ -8,6 +8,7 @@ struct ProposalResult {
   uint64_t index;
   uint64_t term;
   bool is_leader;
+  bool success; // Add this field
 };
 
 struct ApplyResult {

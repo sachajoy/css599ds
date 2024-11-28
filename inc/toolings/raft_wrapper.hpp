@@ -193,6 +193,20 @@ public:
     return grpc::Status::OK;
   }
 
+  grpc::Status ProposeSync(
+    grpc::ServerContext *context,
+    const testerpb::ProposalReq *request,
+    testerpb::ProposalResult *response
+  ) override {
+    (void) context;
+    auto result = this->propose_sync(request->data());
+    response->set_index(result.index);
+    response->set_term(result.term);
+    response->set_is_leader(result.is_leader);
+    response->set_id(this->id);
+    return grpc::Status::OK;
+  }
+
   grpc::Status Apply(
     grpc::ServerContext *context,
     const google::protobuf::Empty *request,
